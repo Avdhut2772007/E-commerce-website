@@ -41,19 +41,33 @@ export default function ProductDetailPage({
               src={product.images?.[selectedImage] || product.images?.[0]}
               alt={product.name}
               className="h-full w-full object-cover"
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src =
+                  "https://placehold.co/600x600/f1f5f9/64748b?text=No+Image";
+              }}
             />
           </div>
           <div className="mt-3 flex gap-2">
             {(product.images || []).map((img, i) => (
               <button
-                key={img}
+                key={`${img}-${i}`}
                 type="button"
                 onClick={() => setSelectedImage(i)}
                 className={`h-16 w-16 overflow-hidden rounded-lg border-2 ${
                   selectedImage === i ? "border-slate-900" : "border-slate-200"
                 }`}
               >
-                <img src={img} alt="" className="h-full w-full object-cover" />
+                <img
+                  src={img}
+                  alt=""
+                  className="h-full w-full object-cover"
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src =
+                      "https://placehold.co/160x160/f1f5f9/64748b?text=N/A";
+                  }}
+                />
               </button>
             ))}
           </div>
