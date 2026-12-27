@@ -6,6 +6,7 @@ function AdminSidebar({ role, activePage, onNavigate }) {
   const menuItems = [
     { name: "Dashboard", permission: "dashboard", page: "dashboard" },
     { name: "Products", permission: "products", page: "products" },
+    { name: "Orders", permission: "orders", page: "orders" },
     { name: "Inventory", permission: "inventory", page: "inventory" },
     { name: "Team & Roles", permission: "team", page: "team" },
     { name: "Audit Logs", permission: "auditlogs", page: "auditlogs" },

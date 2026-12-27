@@ -3,6 +3,7 @@ import AdminAuditLogs from "./auditlogs";
 import AdminDashboard from "./dashboard";
 import AdminInventory from "./inventory";
 import AdminLogin from "./login";
+import AdminOrders from "./orders";
 import AdminProducts from "./products";
 import AdminTeam from "./team";
 import { AuthProvider, useAuth } from "./auth";
@@ -11,6 +12,7 @@ import ProtectedRoute from "./ProtectedRoute";
 const pages = {
   dashboard: { Component: AdminDashboard, permission: "dashboard" },
   products: { Component: AdminProducts, permission: "products" },
+  orders: { Component: AdminOrders, permission: "orders" },
   inventory: { Component: AdminInventory, permission: "inventory" },
   team: { Component: AdminTeam, permission: "team" },
   auditlogs: { Component: AdminAuditLogs, permission: "auditlogs" },
