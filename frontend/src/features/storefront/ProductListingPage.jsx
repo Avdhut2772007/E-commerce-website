@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { getStockBadge } from "./mockProducts";
+import { getStockBadge } from "./catalogUtils";
 
 export default function ProductListingPage({
   products = [],
@@ -20,11 +20,13 @@ export default function ProductListingPage({
   const filteredProducts = useMemo(() => {
     const q = searchQuery.toLowerCase();
     let list = products.filter((p) => {
-      if (!p.is_active) return false;
-      const catMatch = category === "All" || p.category === category;
+      if (p.status !== "active") return false;
+      const catMatch = category === "All" || p.category_name === category;
       const searchMatch =
-        !q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
-      const stockMatch = !onlyInStock || p.stock_quantity > 0;
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        (p.category_name || "").toLowerCase().includes(q);
+      const stockMatch = !onlyInStock || p.stock_qty > 0;
       return catMatch && searchMatch && stockMatch;
     });
 
@@ -71,8 +73,8 @@ export default function ProductListingPage({
       ) : (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {paginatedItems.map((product) => {
-            const badge = getStockBadge(product.stock_quantity, product.min_stock_threshold);
-            const out = product.stock_quantity <= 0;
+            const badge = getStockBadge(product.stock_qty, product.min_stock_threshold);
+            const out = product.stock_qty <= 0;
 
             return (
               <div
@@ -84,12 +86,12 @@ export default function ProductListingPage({
                   className="relative mb-3 aspect-square cursor-pointer overflow-hidden rounded-lg bg-slate-100"
                 >
                   <img
-                    src={product.images?.[0]}
+                    src={product.images?.[0]?.url}
                     alt={product.name}
                     className="h-full w-full object-cover group-hover:hidden"
                   />
                   <img
-                    src={product.images?.[1] || product.images?.[0]}
+                    src={product.images?.[1]?.url || product.images?.[0]?.url}
                     alt={`${product.name} alternate`}
                     className="hidden h-full w-full object-cover group-hover:block"
                   />
@@ -101,7 +103,7 @@ export default function ProductListingPage({
                 </div>
 
                 <p className="text-xs uppercase tracking-wide text-slate-500">
-                  {product.category}
+                  {product.category_name || "Uncategorized"}
                 </p>
                 <h3
                   onClick={() => onSelectProduct?.(product)}
@@ -119,7 +121,12 @@ export default function ProductListingPage({
                     onClick={() =>
                       onAddToCart?.({
                         product,
-                        variant: product.variants?.[0] || "Standard",
+                        product_id: product.id,
+                        variant_id: null,
+                        name: product.name,
+                        price: Number(product.price),
+                        stock: product.stock_qty,
+                        variant: null,
                         qty: 1,
                       })
                     }
