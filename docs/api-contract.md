@@ -47,6 +47,41 @@ Example request bodies:
 }
 ```
 
+## Part 3B: Promo Codes, Checkout, and Orders
+
+### Customer promo validation
+- `POST /api/v1/customer/promos/validate` — Requires the customer session. Request: `{ "code": "SAVE10", "items": [{ "product_id": "<uuid>", "variant_id": null, "quantity": 2 }] }`. Each line requires `product_id` and `quantity`; `variant_id` is optional/null. Unknown fields, duplicate product/variant lines, and invalid quantities return `422`.
+- The subtotal is calculated from current active product and variant rows, never from a client-supplied price. Codes are trimmed and uppercased. The response is `{ "valid": true, "code": "SAVE10", "subtotal": "100.00", "discount_amount": "10.00", "message": "Promo code is valid" }`; an invalid promo returns the same shape with `valid: false`, zero discount, and a reason in `message` (`200`). Missing products/variants return `404`; unavailable products or insufficient stock return `409`.
+- Validation checks active state, expiry, minimum subtotal, and the global `usage_limit`. The schema has no `starts_at` or per-customer usage limit; no such checks are available. Checkout rechecks all applicable conditions while holding the promo row lock.
+
+### Checkout and customer orders
+- `POST /api/v1/customer/orders` — Requires the customer session. Request: `{ "shipping_address_id": "<uuid>", "items": [{ "product_id": "<uuid>", "variant_id": null, "quantity": 2 }], "promo_code": "SAVE10" }`; `promo_code` is optional. Only these fields are accepted; client prices, discounts, shipping, tax, and totals are rejected with `422`.
+- Checkout verifies the address belongs to the caller (`404` otherwise), locks product rows and variant rows in sorted UUID order, checks active status and stock, then atomically decrements inventory, consumes a valid global promo use, and creates the order and item snapshots. Variant price overrides are honored; otherwise the product price applies. Insufficient stock, unavailable products, or an invalid promo return `409` with no partial changes. A successful checkout returns `201` with an order in `processing`.
+- Migration `003_add_order_item_variant_snapshot.sql` adds a nullable, non-FK `order_items.variant_id_snapshot` and backfills existing variant references so cancellations do not mistake deleted variants for product-level inventory.
+- The existing schema has no shipping-rate or tax configuration, so checkout sets `shipping_fee` to `0.00` and applies no tax; `total_amount` is subtotal minus discount plus that server-set shipping fee. The orders schema has no idempotency-key column, so checkout requests are not deduplicated on retry.
+- `GET /api/v1/customer/orders?limit=20&offset=0` — List only the caller's orders; returns `{ "items": [...], "total": 0, "limit": 20, "offset": 0 }`.
+- `GET /api/v1/customer/orders/{order_id}` — Get one owned order (`404` for another customer's order or an unknown ID).
+- `POST /api/v1/customer/orders/{order_id}/cancel` — Cancel an owned `processing` order (`200` with the updated order); other states return `409`, and an order not owned by the caller returns `404`. Cancellation locks the order before restoring stock, preventing double restoration. Promo usage is **not** decremented on cancellation; consumed usage remains consumed.
+- Order responses contain `id`, `order_number`, `customer_id`, `shipping_address` snapshot, `delivery_method`, `promo_code_id`, `subtotal`, `discount_amount`, `shipping_fee`, `total_amount`, `status`, `payment_status`, `created_at`, `updated_at`, and `items`. Items contain `id`, `product_id`, `variant_id`, `product_name_snapshot`, `sku_snapshot`, `unit_price`, and `quantity`.
+
+### Admin promos and order management
+| Endpoint | Access | Success |
+| --- | --- | --- |
+| `GET /api/v1/admin/promos?is_active=&search=&limit=100&offset=0` | founder, co_founder, operations_manager | `200`, promo list |
+| `GET /api/v1/admin/promos/{promo_id}` | founder, co_founder, operations_manager | `200` |
+| `POST /api/v1/admin/promos` | founder, co_founder, operations_manager | `201` |
+| `PATCH /api/v1/admin/promos/{promo_id}` | founder, co_founder, operations_manager | `200` |
+| `POST /api/v1/admin/promos/{promo_id}/deactivate` | founder, co_founder, operations_manager | `200` |
+| `GET /api/v1/admin/orders?status=&customer_id=&order_number=&limit=100&offset=0` | founder, co_founder, operations_manager, support_agent | `200`, paginated order list |
+| `GET /api/v1/admin/orders/{order_id}` | founder, co_founder, operations_manager, support_agent | `200` |
+| `PATCH /api/v1/admin/orders/{order_id}/status` | founder, co_founder, operations_manager | `200` |
+
+Promo create requires `{ "code": "SAVE10", "discount_type": "percent", "discount_value": "10.00" }`; `min_order_amount` defaults to `0`, `expires_at` and `usage_limit` are nullable, and `is_active` defaults to `true`. Update accepts any non-empty subset of `code`, `discount_type`, `discount_value`, `min_order_amount`, `expires_at`, and `usage_limit`; setting the last two to `null` clears them. Deactivation is a separate endpoint. Promo responses contain `id`, normalized `code`, `discount_type`, `discount_value`, `min_order_amount`, `expires_at`, `usage_limit`, `used_count`, `is_active`, and `created_at`. Admin mutations are recorded in `admin_audit_logs` as `admin.promo.create`, `admin.promo.update`, or `admin.promo.deactivate`; audit details contain no credentials or tokens.
+
+The status update body is `{ "status": "shipped" }` (allowed values: `processing`, `shipped`, `delivered`, `cancelled`). Transitions are explicitly limited to `processing -> shipped`, `processing -> cancelled`, and `shipped -> delivered`; `delivered` and `cancelled` are terminal. Other transitions return `409`. Admin cancellation from `processing` locks the order and restores inventory atomically exactly once; the mutation is recorded as `admin.order.status_update` in `admin_audit_logs`.
+
+Admin routes return `401` for a missing/invalid admin session and `403` for a role without permission (`catalog_admin` is denied on these routes; `support_agent` is read-only for orders). Unknown promo/order IDs return `404`; duplicate promo codes and invalid status transitions return `409`; malformed or extra request fields return `422`. Customer order and promo routes return `401` for a missing/invalid customer session.
+
 ## Customer Authentication & Saved Shipping Addresses
 
 Customer authentication is isolated from admin authentication. Token decoding enforces the `subject_type` claim (`admin` by default, or `customer` for customer endpoints), so admin tokens and cookies are not accepted for customer endpoints. Sessions use the HTTP-only `customer_access_token` cookie, with `SameSite=Lax` and `Secure` enabled according to the environment configuration. Pre-fix admin cookies without `subject_type` return `401` until the user logs in again. Passwords must be 8–128 characters and are stored using Argon2id with the configured pepper. Authentication responses never include tokens or password hashes.
