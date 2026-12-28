@@ -4,8 +4,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.db.session import get_db
+from app.routers.admin_users import router as admin_users_router
 from app.routers.auth import router as auth_router
 from app.routers.catalog import router as catalog_router
+from app.routers.customer_addresses import router as customer_addresses_router
+from app.routers.customer_auth import router as customer_auth_router
+from app.routers.admin_orders import router as admin_orders_router
+from app.routers.customer_orders import router as customer_orders_router
+from app.routers.promos import router as promos_router
 
 app = FastAPI(
     title="E-Commerce Platform API",
@@ -26,6 +32,12 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(catalog_router)
+app.include_router(admin_users_router)
+app.include_router(customer_auth_router)
+app.include_router(customer_addresses_router)
+app.include_router(promos_router)
+app.include_router(customer_orders_router)
+app.include_router(admin_orders_router)
 
 
 @app.get("/api/v1/health", tags=["system"])
