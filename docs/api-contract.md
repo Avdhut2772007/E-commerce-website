@@ -46,6 +46,26 @@ Example request bodies:
   "password": "replace-with-a-unique-initial-password"
 }
 ```
+
+## Customer Authentication & Saved Shipping Addresses
+
+Customer authentication is isolated from admin authentication. Token decoding enforces the `subject_type` claim (`admin` by default, or `customer` for customer endpoints), so admin tokens and cookies are not accepted for customer endpoints. Sessions use the HTTP-only `customer_access_token` cookie, with `SameSite=Lax` and `Secure` enabled according to the environment configuration. Pre-fix admin cookies without `subject_type` return `401` until the user logs in again. Passwords must be 8–128 characters and are stored using Argon2id with the configured pepper. Authentication responses never include tokens or password hashes.
+
+### Customer authentication
+- `POST /api/v1/customer-auth/register` — Register with `{ "email": "customer@example.com", "full_name": "Customer Name", "phone": "9876543210", "password": "at-least-eight-chars" }`. `phone` is optional. Email is trimmed and lowercased. Returns `201` with `{ "message": "Registration successful", "customer": { "id": "...", "email": "...", "full_name": "...", "phone": null, "created_at": "..." } }`; duplicate email returns `409`; invalid input returns `422`.
+- `POST /api/v1/customer-auth/login` — Accepts `{ "email": "customer@example.com", "password": "at-least-eight-chars" }`, sets the `customer_access_token` cookie, and returns `200` with the customer auth response shape. Missing account, incorrect password, and inactive account all return the same `401` response.
+- `POST /api/v1/customer-auth/logout` — Clears the customer cookie and returns `200` with `{ "message": "Logged out" }`.
+- `GET /api/v1/customer-auth/me` — Returns the authenticated customer profile (`id`, `email`, `full_name`, `phone`, `created_at`). Missing, invalid, expired, or non-customer sessions return `401`.
+
+### Saved shipping addresses
+All address endpoints require the authenticated customer session. Address reads and mutations are scoped to the current customer; an address owned by another customer is indistinguishable from a missing address and returns `404`.
+- `GET /api/v1/customer/addresses` — List the current customer's saved addresses.
+- `POST /api/v1/customer/addresses` — Create an address. Required fields: `recipient_name`, `phone`, `line1`, `city`, `state`, `postal_code`. Optional fields: `label` (default `"Home"`), `line2` (nullable), `country` (default `"India"`), and `is_default` (default `false`). Returns `201` with the address.
+- `GET /api/v1/customer/addresses/{address_id}` — Get one owned address; returns `200` or `404`.
+- `PATCH /api/v1/customer/addresses/{address_id}` — Update any supplied address fields; `line2` may be set to `null`, other supplied fields cannot be null. Setting `is_default` to `true` atomically clears the customer's previous default. Returns `200`, `404`, or `422`.
+- `DELETE /api/v1/customer/addresses/{address_id}` — Delete one owned address; returns `204` or `404`.
+
+Address responses contain `id`, `label`, `recipient_name`, `phone`, `line1`, `line2`, `city`, `state`, `postal_code`, `country`, `is_default`, and `created_at`. Authenticated endpoints return `401` for a missing or invalid customer session; malformed payloads return `422`.
 ```json
 { "role": "operations_manager" }
 ```
