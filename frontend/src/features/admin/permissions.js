@@ -9,6 +9,9 @@ export const ROLE_PERMISSIONS = {
     "inventory",
     "team",
     "auditlogs",
+    "catalogWrite",
+    "orderWrite",
+    "teamWrite",
   ],
 
   [ADMIN_ROLES.CO_FOUNDER]: [
@@ -18,18 +21,23 @@ export const ROLE_PERMISSIONS = {
     "inventory",
     "team",
     "auditlogs",
+    "catalogWrite",
+    "orderWrite",
+    "teamWrite",
   ],
 
   [ADMIN_ROLES.OPERATIONS_MANAGER]: [
     "dashboard",
     "orders",
-    "inventory",
+    "team",
+    "orderWrite",
   ],
 
   [ADMIN_ROLES.CATALOG_ADMIN]: [
     "dashboard",
     "products",
     "inventory",
+    "catalogWrite",
   ],
 
   [ADMIN_ROLES.SUPPORT_AGENT]: [

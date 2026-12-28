@@ -19,7 +19,7 @@ export default function App() {
     setPathname(path);
   };
 
-  if (pathname.startsWith("/admin")) {
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
     return <AdminApp onNavigate={navigate} />;
   }
 
@@ -29,7 +29,7 @@ export default function App() {
       onAddToCart={({ qty }) => setCartCount((c) => c + qty)}
       onBuyNow={({ qty }) => setCartCount((c) => c + qty)}
       onOpenCart={() => alert(`Items in cart: ${cartCount}`)}
-      onOpenAccount={() => navigate("/admin")}
+      onOpenAccount={() => alert("Account page coming soon")}
     />
   );
 }
