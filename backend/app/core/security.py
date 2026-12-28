@@ -61,7 +61,11 @@ def needs_rehash(stored_hash: str) -> bool:
     return _ph.check_needs_rehash(stored_hash)
 
 
-def create_access_token(user_id: str, role: str) -> str:
+def create_access_token(
+    user_id: str,
+    role: str,
+    subject_type: str = "admin",
+) -> str:
     if not settings.jwt_secret:
         raise RuntimeError("JWT_SECRET must be set in backend/.env")
 
@@ -70,6 +74,7 @@ def create_access_token(user_id: str, role: str) -> str:
     payload = {
         "sub": str(user_id),
         "role": role,
+        "subject_type": subject_type,
         "type": "access",
         "iat": now,
         "exp": expires_at,
@@ -77,7 +82,7 @@ def create_access_token(user_id: str, role: str) -> str:
     return jwt.encode(payload, settings.jwt_secret, algorithm=JWT_ALGORITHM)
 
 
-def decode_access_token(token: str) -> dict:
+def decode_access_token(token: str, expected_subject_type: str = "admin") -> dict:
     if not settings.jwt_secret:
         raise RuntimeError("JWT_SECRET must be set in backend/.env")
 
@@ -85,8 +90,12 @@ def decode_access_token(token: str) -> dict:
         token,
         settings.jwt_secret,
         algorithms=[JWT_ALGORITHM],
-        options={"require": ["sub", "role", "type", "iat", "exp"]},
+        options={
+            "require": ["sub", "role", "subject_type", "type", "iat", "exp"]
+        },
     )
     if payload.get("type") != "access":
         raise InvalidTokenError("Invalid token type")
+    if payload.get("subject_type") != expected_subject_type:
+        raise InvalidTokenError("Invalid token subject type")
     return payload
