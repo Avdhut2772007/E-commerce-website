@@ -1,8 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
+import CustomerAccount from "./CustomerAccount";
 import {
+  createCustomerAddress,
+  createCustomerOrder,
+  getCustomerAddresses,
+  getCustomerMe,
   getCategories,
   getProduct,
   getProducts,
+  validateCustomerPromo,
 } from "./api";
 
 function StockPill({ qty, threshold }) {
@@ -79,6 +85,30 @@ export default function StorefrontApp({
   const [activeImgIdx, setActiveImgIdx] = useState(0);
   const [cart, setCart] = useState([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [accountInitialTab, setAccountInitialTab] = useState("account");
+  const [customer, setCustomer] = useState(null);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [addresses, setAddresses] = useState([]);
+  const [selectedAddressId, setSelectedAddressId] = useState("");
+  const [promoCode, setPromoCode] = useState("");
+  const [promoResult, setPromoResult] = useState(null);
+  const [checkoutError, setCheckoutError] = useState("");
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [orderConfirmation, setOrderConfirmation] = useState(null);
+  const [addressQuickAdd, setAddressQuickAdd] = useState(false);
+  const [quickAddress, setQuickAddress] = useState({
+    label: "Home",
+    recipient_name: "",
+    phone: "",
+    line1: "",
+    line2: "",
+    city: "",
+    state: "",
+    postal_code: "",
+    country: "India",
+    is_default: true,
+  });
 
   useEffect(() => {
     let active = true;
@@ -97,6 +127,20 @@ export default function StorefrontApp({
       active = false;
     };
   }, [refreshKey]);
+
+  useEffect(() => {
+    let active = true;
+    getCustomerMe()
+      .then((profile) => {
+        if (active) setCustomer(profile);
+      })
+      .catch((requestError) => {
+        if (active && requestError.status === 401) setCustomer(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -174,10 +218,7 @@ export default function StorefrontApp({
     ? selectedVariant?.stock_qty ?? activeProduct.stock_qty
     : 0;
   const totalItems = cart.reduce((sum, item) => sum + item.qty, 0);
-  const displayCount =
-    typeof externalCartCount === "number"
-      ? Math.max(externalCartCount, totalItems)
-      : totalItems;
+  const displayCount = totalItems;
   const cartSubtotal = cart.reduce(
     (sum, item) => sum + item.price * item.qty,
     0,
@@ -256,6 +297,133 @@ export default function StorefrontApp({
     );
   }
 
+  function removeCartItem(productId, variantId) {
+    setCart((previous) =>
+      previous.filter(
+        (item) =>
+          item.product_id !== productId ||
+          item.variant_id !== variantId,
+      ),
+    );
+  }
+
+  function openAccount(initialTab = "account") {
+    setAccountInitialTab(initialTab);
+    setAccountOpen(true);
+  }
+
+  function cartLines() {
+    return cart.map((item) => ({
+      product_id: item.product_id,
+      variant_id: item.variant_id,
+      quantity: item.qty,
+    }));
+  }
+
+  async function startCheckout() {
+    if (cart.length === 0) return;
+    setCheckoutError("");
+    setOrderConfirmation(null);
+    try {
+      const profile = await getCustomerMe();
+      setCustomer(profile);
+      const addressItems = await getCustomerAddresses();
+      setAddresses(addressItems);
+      const defaultAddress =
+        addressItems.find((address) => address.is_default) ||
+        addressItems[0] ||
+        null;
+      setSelectedAddressId(defaultAddress?.id || "");
+      setCheckoutOpen(true);
+      setAddressQuickAdd(addressItems.length === 0);
+    } catch (requestError) {
+      if (requestError.status === 401) {
+        setCustomer(null);
+        setAccountInitialTab("account");
+        setAccountOpen(true);
+        setCartOpen(false);
+        return;
+      }
+      setCheckoutError(requestError.message);
+    }
+  }
+
+  async function saveQuickAddress(event) {
+    event.preventDefault();
+    setCheckoutBusy(true);
+    setCheckoutError("");
+    try {
+      const address = await createCustomerAddress(quickAddress);
+      const addressItems = await getCustomerAddresses();
+      setAddresses(addressItems);
+      setSelectedAddressId(address.id);
+      setAddressQuickAdd(false);
+    } catch (requestError) {
+      setCheckoutError(requestError.message);
+    } finally {
+      setCheckoutBusy(false);
+    }
+  }
+
+  async function applyPromo() {
+    if (!promoCode.trim()) {
+      setPromoResult(null);
+      setCheckoutError("Enter a promo code.");
+      return;
+    }
+    setCheckoutBusy(true);
+    setCheckoutError("");
+    try {
+      const result = await validateCustomerPromo({
+        code: promoCode,
+        items: cartLines(),
+      });
+      setPromoResult(result);
+      if (!result.valid) setCheckoutError(result.message);
+    } catch (requestError) {
+      setPromoResult(null);
+      setCheckoutError(requestError.message);
+    } finally {
+      setCheckoutBusy(false);
+    }
+  }
+
+  async function placeOrder() {
+    if (!selectedAddressId) {
+      setCheckoutError("Select or add a shipping address.");
+      return;
+    }
+    setCheckoutBusy(true);
+    setCheckoutError("");
+    setOrderConfirmation(null);
+    try {
+      const order = await createCustomerOrder({
+        shipping_address_id: selectedAddressId,
+        items: cartLines(),
+        promo_code:
+          promoResult?.valid && promoCode.trim()
+            ? promoCode.trim()
+            : null,
+      });
+      setCart([]);
+      setCheckoutOpen(false);
+      setCartOpen(false);
+      setPromoCode("");
+      setPromoResult(null);
+      setOrderConfirmation(order);
+    } catch (requestError) {
+      setCheckoutError(requestError.message);
+      if (requestError.status === 401) {
+        setCustomer(null);
+        setAccountInitialTab("account");
+        setAccountOpen(true);
+        setCheckoutOpen(false);
+      }
+    } finally {
+      setCheckoutBusy(false);
+    }
+  }
+
   const noActiveProducts =
     !loading &&
     !error &&
@@ -307,10 +475,10 @@ export default function StorefrontApp({
 
           <button
             type="button"
-            onClick={() => (onOpenAccount ? onOpenAccount() : null)}
+            onClick={() => openAccount("account")}
             className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold hover:border-amber-400"
           >
-            Account
+            {customer ? "Account" : "Login / Account"}
           </button>
 
           <button
@@ -682,85 +850,157 @@ export default function StorefrontApp({
             </div>
 
             <div className="my-4 flex-1 space-y-3 overflow-y-auto">
-              {cart.length === 0 ? (
-                <p className="py-10 text-center text-sm text-slate-500">
-                  Your cart is empty.
-                </p>
+              {checkoutOpen ? (
+                <section className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold">Checkout · Demo/COD</h4>
+                    <button type="button" onClick={() => setCheckoutOpen(false)} className="text-xs font-semibold text-blue-700">
+                      Back to cart
+                    </button>
+                  </div>
+                  {checkoutError && (
+                    <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+                      {checkoutError}
+                    </div>
+                  )}
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold uppercase text-slate-500">Shipping address</p>
+                    {addresses.length === 0 && !addressQuickAdd && (
+                      <button type="button" onClick={() => setAddressQuickAdd(true)} className="rounded-lg border px-3 py-2 text-xs font-semibold">
+                        Add shipping address
+                      </button>
+                    )}
+                    {addresses.map((address) => (
+                      <label key={address.id} className={`block cursor-pointer rounded-xl border p-3 text-sm ${selectedAddressId === address.id ? "border-slate-900 bg-slate-50" : ""}`}>
+                        <div className="flex gap-2">
+                          <input type="radio" name="shipping-address" checked={selectedAddressId === address.id} onChange={() => setSelectedAddressId(address.id)} />
+                          <div>
+                            <p className="font-semibold">{address.label}{address.is_default ? " · Default" : ""}</p>
+                            <p>{address.recipient_name} · {address.phone}</p>
+                            <p>{address.line1}{address.line2 ? `, ${address.line2}` : ""}</p>
+                            <p>{address.city}, {address.state} {address.postal_code}</p>
+                          </div>
+                        </div>
+                      </label>
+                    ))}
+                    {addressQuickAdd && (
+                      <form onSubmit={saveQuickAddress} className="space-y-2 rounded-xl border p-3">
+                        <input className="w-full rounded-lg border px-3 py-2 text-sm" value={quickAddress.recipient_name} onChange={(event) => setQuickAddress({ ...quickAddress, recipient_name: event.target.value })} placeholder="Recipient name" required />
+                        <input className="w-full rounded-lg border px-3 py-2 text-sm" value={quickAddress.phone} onChange={(event) => setQuickAddress({ ...quickAddress, phone: event.target.value })} placeholder="Phone" required />
+                        <input className="w-full rounded-lg border px-3 py-2 text-sm" value={quickAddress.line1} onChange={(event) => setQuickAddress({ ...quickAddress, line1: event.target.value })} placeholder="Address line 1" required />
+                        <input className="w-full rounded-lg border px-3 py-2 text-sm" value={quickAddress.line2} onChange={(event) => setQuickAddress({ ...quickAddress, line2: event.target.value })} placeholder="Address line 2 (optional)" />
+                        <div className="grid grid-cols-2 gap-2">
+                          <input className="rounded-lg border px-3 py-2 text-sm" value={quickAddress.city} onChange={(event) => setQuickAddress({ ...quickAddress, city: event.target.value })} placeholder="City" required />
+                          <input className="rounded-lg border px-3 py-2 text-sm" value={quickAddress.state} onChange={(event) => setQuickAddress({ ...quickAddress, state: event.target.value })} placeholder="State" required />
+                          <input className="rounded-lg border px-3 py-2 text-sm" value={quickAddress.postal_code} onChange={(event) => setQuickAddress({ ...quickAddress, postal_code: event.target.value })} placeholder="Postal code" required />
+                          <input className="rounded-lg border px-3 py-2 text-sm" value={quickAddress.country} onChange={(event) => setQuickAddress({ ...quickAddress, country: event.target.value })} placeholder="Country" required />
+                        </div>
+                        <button type="submit" disabled={checkoutBusy} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                          Save address
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                  <div className="space-y-2 border-t pt-4">
+                    <p className="text-xs font-bold uppercase text-slate-500">Promo code</p>
+                    <div className="flex gap-2">
+                      <input value={promoCode} onChange={(event) => { setPromoCode(event.target.value); setPromoResult(null); }} className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm uppercase" placeholder="Promo code" />
+                      <button type="button" onClick={applyPromo} disabled={checkoutBusy} className="rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-50">Apply</button>
+                    </div>
+                    {promoResult?.valid && <p className="text-xs font-semibold text-emerald-700">Valid: ₹{money(promoResult.discount_amount)} discount</p>}
+                  </div>
+                  <div className="space-y-1 border-t pt-4 text-sm">
+                    <div className="flex justify-between"><span>Subtotal</span><span>₹{money(promoResult?.subtotal ?? cartSubtotal)}</span></div>
+                    <div className="flex justify-between"><span>Discount</span><span>₹{money(promoResult?.valid ? promoResult.discount_amount : 0)}</span></div>
+                    <div className="flex justify-between"><span>Shipping</span><span>₹0.00</span></div>
+                    <div className="flex justify-between font-bold"><span>COD total</span><span>₹{money(promoResult?.valid ? Number(promoResult.subtotal) - Number(promoResult.discount_amount) : cartSubtotal)}</span></div>
+                  </div>
+                </section>
+              ) : cart.length === 0 ? (
+                <p className="py-10 text-center text-sm text-slate-500">Your cart is empty.</p>
               ) : (
                 cart.map((item) => (
-                  <div
-                    key={`${item.product_id}-${item.variant_id || "product"}`}
-                    className="flex items-center gap-3 rounded-xl border p-3"
-                  >
+                  <div key={`${item.product_id}-${item.variant_id || "product"}`} className="flex items-center gap-3 rounded-xl border p-3">
                     {imageUrl(item.product) ? (
-                      <img
-                        src={imageUrl(item.product)}
-                        alt={item.name}
-                        className="h-14 w-14 rounded-lg bg-slate-100 object-cover"
-                      />
+                      <img src={imageUrl(item.product)} alt={item.name} className="h-14 w-14 rounded-lg bg-slate-100 object-cover" />
                     ) : (
                       <EmptyImage className="h-14 w-14 rounded-lg" />
                     )}
                     <div className="flex-1">
                       <p className="text-sm font-semibold">{item.name}</p>
-                      {item.variant && (
-                        <p className="text-xs text-slate-500">{item.variant}</p>
-                      )}
-                      <p className="text-xs font-bold text-slate-900">
-                        ₹{money(item.price * item.qty)}
-                      </p>
+                      {item.variant && <p className="text-xs text-slate-500">{item.variant}</p>}
+                      <p className="text-xs font-bold text-slate-900">₹{money(item.price * item.qty)}</p>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateQty(item.product_id, item.variant_id, -1)
-                        }
-                        className="h-7 w-7 rounded border text-sm font-bold"
-                        aria-label={`Remove one ${item.name}`}
-                      >
-                        −
-                      </button>
-                      <span className="w-5 text-center text-xs font-bold">
-                        {item.qty}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={item.qty >= item.stock}
-                        onClick={() =>
-                          updateQty(item.product_id, item.variant_id, 1)
-                        }
-                        className="h-7 w-7 rounded border text-sm font-bold disabled:opacity-40"
-                        aria-label={`Add one ${item.name}`}
-                      >
-                        +
-                      </button>
+                      <button type="button" onClick={() => updateQty(item.product_id, item.variant_id, -1)} className="h-7 w-7 rounded border text-sm font-bold" aria-label={`Remove one ${item.name}`}>−</button>
+                      <span className="w-5 text-center text-xs font-bold">{item.qty}</span>
+                      <button type="button" disabled={item.qty >= item.stock} onClick={() => updateQty(item.product_id, item.variant_id, 1)} className="h-7 w-7 rounded border text-sm font-bold disabled:opacity-40" aria-label={`Add one ${item.name}`}>+</button>
                     </div>
+                    <button type="button" onClick={() => removeCartItem(item.product_id, item.variant_id)} className="text-[11px] font-semibold text-rose-700">Remove</button>
                   </div>
                 ))
               )}
             </div>
 
             <div className="border-t pt-4">
-              <div className="flex items-center justify-between text-sm font-bold">
-                <span>Subtotal</span>
-                <span>₹{money(cartSubtotal)}</span>
-              </div>
-              <button
-                type="button"
-                disabled={cart.length === 0}
-                onClick={() => {
-                  alert(
-                    `Order placed for ₹${money(cartSubtotal)} (demo)`,
-                  );
-                  setCart([]);
-                  setCartOpen(false);
-                }}
-                className="mt-3 w-full rounded-lg bg-slate-900 py-2.5 text-sm font-bold text-white hover:bg-slate-800 disabled:bg-slate-300"
-              >
-                Proceed to Checkout
-              </button>
+              {checkoutOpen ? (
+                <>
+                  <div className="flex items-center justify-between text-sm font-bold">
+                    <span>Payment</span>
+                    <span>Cash on Delivery</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={cart.length === 0 || checkoutBusy}
+                    onClick={placeOrder}
+                    className="mt-3 w-full rounded-lg bg-amber-400 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-300 disabled:bg-slate-300"
+                  >
+                    {checkoutBusy ? "Placing order..." : "Place COD Order"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between text-sm font-bold">
+                    <span>Subtotal</span>
+                    <span>₹{money(cartSubtotal)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={cart.length === 0}
+                    onClick={startCheckout}
+                    className="mt-3 w-full rounded-lg bg-slate-900 py-2.5 text-sm font-bold text-white hover:bg-slate-800 disabled:bg-slate-300"
+                  >
+                    Proceed to Checkout
+                  </button>
+                </>
+              )}
             </div>
+          </div>
+        </div>
+      )}
+
+      <CustomerAccount
+        open={accountOpen}
+        initialTab={accountInitialTab}
+        onClose={() => setAccountOpen(false)}
+        onSessionChange={(profile) => setCustomer(profile)}
+      />
+
+      {orderConfirmation && (
+        <div className="fixed bottom-5 left-1/2 z-[70] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 shadow-xl">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="font-bold text-emerald-900">Order placed successfully</p>
+              <p className="mt-1 text-sm text-emerald-800">
+                {orderConfirmation.order_number} · Status: {orderConfirmation.status}
+              </p>
+              <p className="mt-1 text-sm text-emerald-800">
+                COD total: ₹{money(orderConfirmation.total_amount)}
+              </p>
+            </div>
+            <button type="button" onClick={() => setOrderConfirmation(null)} className="text-xs font-bold text-emerald-900">
+              Close
+            </button>
           </div>
         </div>
       )}
